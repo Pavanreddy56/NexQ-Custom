@@ -30,22 +30,29 @@ jobs:
         working-directory: source
       - run: npm test -- src/overlay/ --maxWorkers=4
         working-directory: source
-      - run: npx tauri build --bundles nsis
+      - name: Build standalone NSIS installer without upstream updater artifacts
+        run: |
+          $config = Join-Path $env:RUNNER_TEMP 'no-updater-artifacts.json'
+          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content $config -Encoding utf8NoBOM
+          npx tauri build --config $config --bundles nsis
         working-directory: source
-      - name: Check installer and x64 application
+      - name: Prepare installer and checksum
         run: |
           $file = 'NexQ-Custom_3.9.0_x64-setup.exe'
           Copy-Item source/src-tauri/target/release/bundle/nsis/NexQ_3.9.0_x64-setup.exe $file
-          $dir = "$env:RUNNER_TEMP\NexQTest"
-          $p = Start-Process ".\$file" -ArgumentList "/S /D=$dir" -PassThru
-          if (!$p.WaitForExit(180000) -or $p.ExitCode -ne 0) { throw 'Installation failed' }
-          $bytes = [IO.File]::ReadAllBytes("$dir\nexq.exe")
-          if ([BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes,60)+4) -ne 0x8664) { throw 'Expected AMD64' }
           "$( (Get-FileHash $file).Hash )  $file" | Set-Content "$file.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: windows-installer
           path: NexQ-Custom_3.9.0_x64-setup.exe*
+      - name: Check installer and x64 application
+        run: |
+          $file = 'NexQ-Custom_3.9.0_x64-setup.exe'
+          $dir = "$env:RUNNER_TEMP\NexQTest"
+          $p = Start-Process ".\$file" -ArgumentList "/S /D=$dir" -PassThru
+          if (!$p.WaitForExit(180000) -or $p.ExitCode -ne 0) { throw 'Installation failed' }
+          $bytes = [IO.File]::ReadAllBytes("$dir\nexq.exe")
+          if ([BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes,60)+4) -ne 0x8664) { throw 'Expected AMD64' }
   release:
     needs: build
     permissions:
