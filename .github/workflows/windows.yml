@@ -1,0 +1,60 @@
+name: Build NexQ Custom
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/windows.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: custom
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: naxhq/NexQ
+          ref: 0b075f26bb088c1d2255fb9c40c2c6c61b3b699d
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.100.1
+      - run: Copy-Item custom/src/overlay/QuestionDetector*.tsx source/src/overlay/ -Force
+      - run: npm ci
+        working-directory: source
+      - run: npm test -- src/overlay/ --maxWorkers=4
+        working-directory: source
+      - run: npx tauri build --bundles nsis
+        working-directory: source
+      - name: Check installer and x64 application
+        run: |
+          $file = 'NexQ-Custom_3.9.0_x64-setup.exe'
+          Copy-Item source/src-tauri/target/release/bundle/nsis/NexQ_3.9.0_x64-setup.exe $file
+          $dir = "$env:RUNNER_TEMP\NexQTest"
+          $p = Start-Process ".\$file" -ArgumentList "/S /D=$dir" -PassThru
+          if (!$p.WaitForExit(180000) -or $p.ExitCode -ne 0) { throw 'Installation failed' }
+          $bytes = [IO.File]::ReadAllBytes("$dir\nexq.exe")
+          if ([BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes,60)+4) -ne 0x8664) { throw 'Expected AMD64' }
+          "$( (Get-FileHash $file).Hash )  $file" | Set-Content "$file.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-installer
+          path: NexQ-Custom_3.9.0_x64-setup.exe*
+  release:
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-installer
+      - run: gh release create v3.9.0-custom NexQ-Custom_3.9.0_x64-setup.exe* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "NexQ Custom 3.9.0 for Windows x64" --notes "Unsigned custom build. Shows only the latest question in Assistant."
+        env:
+          GH_TOKEN: ${{ github.token }}
